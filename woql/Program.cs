@@ -35,10 +35,19 @@ public sealed class Program
     static void DoQueryInteractive(string dbPath)
     {
         using var dbFile = File.OpenRead(dbPath);
-        var words = WordDb.DecodeWordList(dbFile, out var wordLength).ToList();
-        var chain = new WordChain(words, wordLength);
-        var counts = new WordCounts(words, wordLength);
         var timer = new Stopwatch();
+        
+        var words = WordDb.DecodeWordList(dbFile, out var wordLength).ToList();
+        Console.WriteLine($"Read word list in {timer.ElapsedMilliseconds} ms");
+        timer.Restart();
+        
+        var chain = new WordChain(words, wordLength);
+        Console.WriteLine($"Built word chain in {timer.ElapsedMilliseconds} ms");
+        timer.Restart();
+        
+        var counts = new WordCounts(words, wordLength);
+        Console.WriteLine($"Built word counts in {timer.ElapsedMilliseconds} ms");
+        timer.Restart();
         
         ReadLine.HistoryEnabled = true;
         Console.WriteLine("woql Interactive Console");
