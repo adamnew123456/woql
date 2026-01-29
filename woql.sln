@@ -1,0 +1,22 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "woql", "woql\woql.csproj", "{031C6645-601F-46C5-BF51-CCCDE4AA579B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "woqltest", "woqltest\woqltest.csproj", "{814945D4-B294-407B-9B6A-CA66195C449D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{031C6645-601F-46C5-BF51-CCCDE4AA579B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{031C6645-601F-46C5-BF51-CCCDE4AA579B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{031C6645-601F-46C5-BF51-CCCDE4AA579B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{031C6645-601F-46C5-BF51-CCCDE4AA579B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{814945D4-B294-407B-9B6A-CA66195C449D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{814945D4-B294-407B-9B6A-CA66195C449D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{814945D4-B294-407B-9B6A-CA66195C449D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{814945D4-B294-407B-9B6A-CA66195C449D}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+EndGlobal
