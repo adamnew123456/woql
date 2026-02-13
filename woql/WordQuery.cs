@@ -1,7 +1,61 @@
-using System.Reflection.PortableExecutable;
+namespace woql.query;
 
-namespace woql;
 using System.Diagnostics;
+
+/// Used to identify a specific child node in the context of its parent.
+enum ChildIdentifier
+{
+    LeftChild,
+    RightChild
+}
+
+/// A node as well as its location within its parent.
+internal record class QueryNode
+{
+    public WordQuery Query { get; init; }
+    public int Depth { get; init; }
+    public QueryNode? Parent { get; init; }
+    public ChildIdentifier WhichChild { get; init; }
+
+    /// Updates the parent query to replace this query with the provided query. Also returns a
+    /// new node containing the new query.
+    public QueryNode ReplaceWith(WordQuery newQuery)
+    {
+        if (Parent?.Query is AndImpl andParent)
+        {
+            switch (WhichChild)
+            {
+                case ChildIdentifier.LeftChild: andParent.Left = newQuery; break;
+                case ChildIdentifier.RightChild: andParent.Right = newQuery; break;
+            }
+        }
+        else if (Parent?.Query is OrImpl orParent)
+        {
+            switch (WhichChild)
+            {
+                case ChildIdentifier.LeftChild: orParent.Left = newQuery; break;
+                case ChildIdentifier.RightChild: orParent.Right = newQuery; break;
+            }
+        }
+        else if (Parent?.Query is InverseImpl notParent)
+        {
+            notParent.Source = newQuery;
+        }
+        else if (Parent?.Query is CacheImpl _)
+            throw new InvalidOperationException("Cannot replace child of cache nodes, they are immutable");
+
+        return this with { Query = newQuery };
+    }
+    
+    public static QueryNode Root(WordQuery query) =>
+        new QueryNode { Query = query, Depth = 0, Parent = null };
+
+    public QueryNode LeftChild(WordQuery query) =>
+        new QueryNode { Query = query, Depth = this.Depth + 1, Parent = this, WhichChild = ChildIdentifier.LeftChild };
+    
+    public QueryNode RightChild(WordQuery query) =>
+        new QueryNode { Query = query, Depth = this.Depth + 1, Parent = this, WhichChild = ChildIdentifier.RightChild };
+}
 
 /// Interface for executing advanced queries on the word chain. Includes support for querying patterns combined via AND
 /// and OR, as well as patterns containing specific number of letters in any position.
@@ -10,153 +64,94 @@ public abstract class WordQuery : IEquatable<WordQuery>
     public abstract IEnumerable<int> Evaluate(WordChain chain, WordCounts counts);
     public abstract bool Equals(WordQuery? other);
 
-    private class LetterAtPosImpl : WordQuery
-    {
-        public int Position { get; init; }
-        public char Letter { get; init; }
-        
-        public override string ToString() => $"{Letter}@{Position}";
-        
-        public override bool Equals(WordQuery? other)
-        {
-            if (other is LetterAtPosImpl otherImpl)
-                return otherImpl.Position == Position && otherImpl.Letter == Letter;
-            return false;
-        }
-        
-        public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => chain.Query(Position, Letter);
-    }
+    public override bool Equals(object? obj) =>
+        obj is WordQuery other && Equals(other);
     
-    private class LetterCountImpl : WordQuery
+    /// Flattens the provided query into a list, where the children of each element all occur
+    /// before the element itself.
+    private IEnumerable<QueryNode> BottomUpTraversal()
     {
-        public int Count { get; init; }
-        public char Letter { get; init; }
-        
-        public override string ToString() => $"{Letter}={Count}";
-        
-        public override bool Equals(WordQuery? other)
-        {
-            if (other is LetterCountImpl otherImpl)
-                return otherImpl.Count == Count && otherImpl.Letter == Letter;
-            return false;
-        }
-        
-        public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => counts.Query(Count, Letter);
-    }
-    
-    private class InverseImpl : WordQuery
-    {
-        public WordQuery Source { get; init; }
-        
-        public override string ToString() => $"(NOT {Source})";
-        
-        public override bool Equals(WordQuery? other)
-        {
-            if (other is InverseImpl otherImpl)
-                return otherImpl.Source.Equals(Source);
-            return false;
-        }
-        
-        public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => 
-            chain.InvertQuery(Source.Evaluate(chain, counts));
-    }
-    
-    private class AndImpl : WordQuery
-    {
-        public WordQuery Left { get; init; }
-        public WordQuery Right { get; init; }
+        var toVisit = new Stack<QueryNode>();
+        var toPush = new Dictionary<int, List<QueryNode>>();
+        var maxDepth = 0;
+        toVisit.Push(QueryNode.Root(this));
 
-        public override string ToString() => $"(AND {Left} {Right})";
-        
-        public override bool Equals(WordQuery? other)
+        while (toVisit.TryPop(out var current))
         {
-            if (other is AndImpl otherImpl)
-                return otherImpl.Left.Equals(Left) && otherImpl.Right.Equals(Right);
-            return false;
-        }
-        
-        public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts)
-        {
-            using var left = Left.Evaluate(chain, counts).GetEnumerator();
-            using var right = Right.Evaluate(chain, counts).GetEnumerator();
-            if (!left.MoveNext() || !right.MoveNext())
-                yield break;
-
-            while (true)
+            maxDepth = Math.Max(maxDepth, current.Depth);
+            
+            if (current.Query is OrImpl orQuery)
             {
-                var compared = left.Current.CompareTo(right.Current);
-                var leftNext = true;
-                var rightNext = true;
-                
-                if (compared == 0) 
-                    yield return left.Current;
-                else if (compared < 0) 
-                    rightNext = false;
-                else
-                    leftNext = false;
-
-                if (leftNext && !left.MoveNext()) yield break;
-                if (rightNext && !right.MoveNext()) yield break;
+                toVisit.Push(current.LeftChild(orQuery.Left));
+                toVisit.Push(current.RightChild(orQuery.Right));
             }
-        }
-    }
-    
-    private class OrImpl : WordQuery
-    {
-        public WordQuery Left { get; init; }
-        public WordQuery Right { get; init; }
-        
-        public override string ToString() => $"(OR {Left} {Right})";
-        
-        public override bool Equals(WordQuery? other)
-        {
-            if (other is OrImpl otherImpl)
-                return otherImpl.Left.Equals(Left) && otherImpl.Right.Equals(Right);
-            return false;
-        }
-
-        public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts)
-        {
-            using var left = Left.Evaluate(chain, counts).GetEnumerator();
-            using var right = Right.Evaluate(chain, counts).GetEnumerator();
-            var leftValid = left.MoveNext();
-            var rightValid = right.MoveNext();
-
-            while (leftValid && rightValid)
+            else if (current.Query is AndImpl andQuery)
             {
-                var compared = left.Current.CompareTo(right.Current);
-                var leftNext = true;
-                var rightNext = true;
-                if (compared == 0)
-                {
-                    yield return left.Current;
-                }
-                else if (compared < 0)
-                {
-                    yield return left.Current;
-                    rightNext = false;
-                }
-                else
-                {
-                    yield return right.Current;
-                    leftNext = false;
-                }
-
-                if (leftNext) leftValid = left.MoveNext();
-                if (rightNext) rightValid = right.MoveNext();
+                toVisit.Push(current.LeftChild(andQuery.Left));
+                toVisit.Push(current.RightChild(andQuery.Right));
             }
-
-            while (leftValid)
+            else if (current.Query is InverseImpl inverseQuery)
             {
-                yield return left.Current;
-                leftValid = left.MoveNext();
+                toVisit.Push(current.LeftChild(inverseQuery.Source));
             }
             
-            while (rightValid)
+            if (!toPush.ContainsKey(current.Depth))
+                toPush[current.Depth] = new List<QueryNode>();
+            toPush[current.Depth].Add(current);
+        }
+
+        while (maxDepth >= 0)
+        {
+            if (toPush.TryGetValue(maxDepth, out var layer))
             {
-                yield return right.Current;
-                rightValid = right.MoveNext();
+                foreach (var layerQuery in layer)
+                    yield return layerQuery;
             }
+            maxDepth--;
+        }
+    }
+    
+    /// Replaces common subqueries in a query with cache nodes.
+    public void Optimize()
+    {
+        // foundNodes is a tri-state mapping:
+        //
+        // - The first time a node is found, it has no entry. The node is (so far) unique and we
+        //   don't gain by building a cache node here. Add a mapping for the node and its current
+        //   context to replace it later.
+        //
+        // - The second time a node is found, build a cache entry for it. Replace both the node
+        //   in its first location by looking up the QueryNode and performing the substitution.
+        //   Update the mapping so that the query node is null.
+        //
+        // - If we find the node even more times, we replace the current node but not the one
+        //   stored in this mapping. We set it to null the first time we found a repetition
+        //   so the context of that first occurrence is no longer available.
+        var foundNodes = new Dictionary<WordQuery, QueryNode?>();
+        var repeatQueries = new Dictionary<WordQuery, int>();
+        var cacheQueries = new List<WordQuery>();
+        
+        foreach (var node in BottomUpTraversal())
+        {
+            if (!foundNodes.TryAdd(node.Query, node))
+            {
+                var oldMapping = foundNodes[node.Query];
+                WordQuery cacheQuery;
+                if (oldMapping != null)
+                {
+                    repeatQueries[oldMapping.Query] = cacheQueries.Count;
+                    cacheQuery = new CacheImpl { Source = oldMapping.Query };
+                    cacheQueries.Add(cacheQuery);
+                    oldMapping.ReplaceWith(cacheQuery);
+                    foundNodes[node.Query] = null;
+                }
+                else
+                    cacheQuery = cacheQueries[repeatQueries[node.Query]];
+                
+                node.ReplaceWith(cacheQuery);
+            }
+            else
+                foundNodes[node.Query] = node;
         }
     }
 
@@ -182,7 +177,7 @@ public abstract class WordQuery : IEquatable<WordQuery>
                 Debug.Assert(pattern[i] == '\0');
             }
         }
-        
+    
         Debug.Assert(query != null);
         return query;
     }
@@ -217,25 +212,185 @@ public abstract class WordQuery : IEquatable<WordQuery>
 
     /// Returns a query whose result includes only words in this query *and* the other query.
     public WordQuery And(WordQuery other) => new AndImpl { Left = this, Right = other };
-    
+
     /// Returns a query whose result includes words in this query *or* the other query (or both).
     public WordQuery Or(WordQuery other) => new OrImpl { Left = this, Right = other };
 }
 
-// QUERY LANGUAGE
-//
-// disj := conj ('|' disj)*
-// conj := term ('&' conj)*
-// neg := '!'? term
-// term := letter '@' position
-//        | letter '=' count
-//        | letter '+' count
-//        | '~' pattern+
-//        | '(' disj ')'
-// pattern := '_' | letter
-//
-// Both counts and positions must be between 0 and 9. Databases with words longer than 9 are not
-// currently supported.
+internal sealed class OrImpl : WordQuery
+{
+    public WordQuery Left { get; set; }
+    public WordQuery Right { get; set; }
+    
+    public override string ToString() => $"(OR {Left} {Right})";
+    public override int GetHashCode() => HashCode.Combine(1, Left, Right); // The 1 distinguishes us from AND
+    
+    public override bool Equals(WordQuery? other)
+    {
+        if (other is OrImpl otherImpl)
+            return otherImpl.Left.Equals(Left) && otherImpl.Right.Equals(Right);
+        return false;
+    }
+
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts)
+    {
+        using var left = Left.Evaluate(chain, counts).GetEnumerator();
+        using var right = Right.Evaluate(chain, counts).GetEnumerator();
+        var leftValid = left.MoveNext();
+        var rightValid = right.MoveNext();
+
+        while (leftValid && rightValid)
+        {
+            var compared = left.Current.CompareTo(right.Current);
+            var leftNext = true;
+            var rightNext = true;
+            if (compared == 0)
+            {
+                yield return left.Current;
+            }
+            else if (compared < 0)
+            {
+                yield return left.Current;
+                rightNext = false;
+            }
+            else
+            {
+                yield return right.Current;
+                leftNext = false;
+            }
+
+            if (leftNext) leftValid = left.MoveNext();
+            if (rightNext) rightValid = right.MoveNext();
+        }
+
+        while (leftValid)
+        {
+            yield return left.Current;
+            leftValid = left.MoveNext();
+        }
+        
+        while (rightValid)
+        {
+            yield return right.Current;
+            rightValid = right.MoveNext();
+        }
+    }
+}
+
+internal sealed class AndImpl : WordQuery
+{
+    public WordQuery Left { get; set; }
+    public WordQuery Right { get; set; }
+
+    public override string ToString() => $"(AND {Left} {Right})";
+    public override int GetHashCode() => HashCode.Combine(0, Left, Right); // The 0 distinguishes us from OR
+    
+    public override bool Equals(WordQuery? other)
+    {
+        if (other is AndImpl otherImpl)
+            return otherImpl.Left.Equals(Left) && otherImpl.Right.Equals(Right);
+        return false;
+    }
+    
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts)
+    {
+        using var left = Left.Evaluate(chain, counts).GetEnumerator();
+        using var right = Right.Evaluate(chain, counts).GetEnumerator();
+        if (!left.MoveNext() || !right.MoveNext())
+            yield break;
+
+        while (true)
+        {
+            var compared = left.Current.CompareTo(right.Current);
+            var leftNext = true;
+            var rightNext = true;
+            
+            if (compared == 0) 
+                yield return left.Current;
+            else if (compared < 0) 
+                rightNext = false;
+            else
+                leftNext = false;
+
+            if (leftNext && !left.MoveNext()) yield break;
+            if (rightNext && !right.MoveNext()) yield break;
+        }
+    }
+}
+
+internal sealed class InverseImpl : WordQuery
+{
+    public WordQuery Source { get; set; }
+    
+    public override string ToString() => $"(NOT {Source})";
+    public override int GetHashCode() => HashCode.Combine(0, Source.GetHashCode()); // This distinguishes us from the cacher
+
+    public override bool Equals(WordQuery? other)
+    {
+        if (other is InverseImpl otherImpl)
+            return otherImpl.Source.Equals(Source);
+        return false;
+    }
+    
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => 
+        chain.InvertQuery(Source.Evaluate(chain, counts));
+}
+
+internal sealed class LetterCountImpl : WordQuery
+{
+    public int Count { get; init; }
+    public char Letter { get; init; }
+    
+    public override string ToString() => $"{Letter}={Count}";
+    public override int GetHashCode() => HashCode.Combine(Count, Letter);
+    
+    public override bool Equals(WordQuery? other)
+    {
+        if (other is LetterCountImpl otherImpl)
+            return otherImpl.Count == Count && otherImpl.Letter == Letter;
+        return false;
+    }
+    
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => counts.Query(Count, Letter);
+}
+
+internal sealed class LetterAtPosImpl : WordQuery
+{
+    public int Position { get; init; }
+    public char Letter { get; init; }
+    
+    public override string ToString() => $"{Letter}@{Position}";
+    public override int GetHashCode() => HashCode.Combine(Position, Letter);
+    
+    public override bool Equals(WordQuery? other)
+    {
+        if (other is LetterAtPosImpl otherImpl)
+            return otherImpl.Position == Position && otherImpl.Letter == Letter;
+        return false;
+    }
+
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts) => chain.Query(Position, Letter);
+}
+
+internal sealed class CacheImpl : WordQuery
+{
+    public WordQuery Source { get; init; }
+    private List<int>? _cache;
+
+    public override bool Equals(WordQuery? other) =>
+        other is CacheImpl otherImpl && otherImpl.Source.Equals(Source);
+    
+    public override int GetHashCode() => HashCode.Combine(1, Source.GetHashCode()); // This distinguishes us from NOT
+    
+    public override string ToString() => $"(CACHE {Source})";
+
+    public override IEnumerable<int> Evaluate(WordChain chain, WordCounts counts)
+    {
+        if (_cache == null)
+            _cache = Source.Evaluate(chain, counts).ToList();
+        return _cache;
+    }
+}
 
 /// Parses a text representation of word queries into WordQuery structures.
 public sealed class WordQueryParser
@@ -255,8 +410,11 @@ public sealed class WordQueryParser
         Negation
     }
 
+    /// Contains information required to parse a parenthesized group.
     private class GroupState(int wordLength)
     {
+        // FIXME: Some of this could be moved into the parent class, since it's only useful when
+        // building terms and we can't split terms across groups.
         public List<WordQuery> Disjunctions = new();
         public WordQuery? Conjunction = null;
         public bool TermAllowed = true;
@@ -293,7 +451,7 @@ public sealed class WordQueryParser
         {
             var ch = _query[i];
             if (char.IsWhiteSpace(ch)) continue;
-            
+        
             ch = char.ToLowerInvariant(ch);
             TermCharacter? chType = ClassifyPatternCharacter(ch);
             if (ch == '~' || _current.PatternPos >= 0)
@@ -311,7 +469,7 @@ public sealed class WordQueryParser
                 // since the first branch will have handled this character if we were in a pattern.
                 if (!_current.TermAllowed || _current.Letter != null)
                     throw new InvalidDataException($"At {i}: Must have '&' or '|' between two terms");
-                
+            
                 _groups.Push(_current);
                 _current = new GroupState(_wordLength);
             }
@@ -319,7 +477,7 @@ public sealed class WordQueryParser
             {
                 if (_groups.Count == 0)
                     throw new InvalidDataException($"At {i}: Cannot have ')' without matching '('");
-                    
+                
                 ValidateEndOfGroup();
                 var term = FoldGroupDisjunctions();
                 _current = _groups.Pop();
@@ -329,7 +487,7 @@ public sealed class WordQueryParser
             {
                 if (_current.TermAllowed || _current.Conjunction == null || PartialTerm())
                     throw new InvalidDataException($"At {i}: Expected term before '&'");
-                
+            
                 // Nothing to do here, all completed terms are merged into conjunctions by default
                 _current.TermAllowed = true;
             }
@@ -345,7 +503,7 @@ public sealed class WordQueryParser
             else
                 throw new InvalidDataException($"At {i}: Expression has unexpected character '{ch}'");
         }
-        
+    
         if (_groups.Count > 0)
             throw new InvalidDataException("Query ended while a '()' group was still open");
         ValidateEndOfGroup();
@@ -392,7 +550,7 @@ public sealed class WordQueryParser
                     throw new InvalidDataException($"At {i}: Must have '&' or '|' between two terms");
                 if (_current.Negated)
                     throw new InvalidDataException($"At {i}: Cannot repeat '!'");
-                
+            
                 _current.Negated = true;
                 break;
             case TermCharacter.Letter:
@@ -400,7 +558,7 @@ public sealed class WordQueryParser
                     throw new InvalidDataException($"At {i}: Must have '&' or '|' between two terms");
                 if (_current.Letter != null)
                     throw new InvalidDataException($"At {i}: Term has letter, expected operator (@ = +)");
-                
+            
                 _current.Letter = ch;
                 break;
             case TermCharacter.Operator:
@@ -408,7 +566,7 @@ public sealed class WordQueryParser
                     throw new InvalidDataException($"At {i}: Expected letter before operator");
                 if (_current.Op != null)
                     throw new InvalidDataException($"At {i}: Term has repeated operator, expected position or count");
-                
+            
                 _current.Op = ch switch
                 {
                     '@' => Operator.Position,
@@ -432,7 +590,7 @@ public sealed class WordQueryParser
                     Operator.AtLeastCount => WordQuery.LetterCountMin(_wordLength, value, _current.Letter.Value),
                     _ => throw new NotImplementedException("Unreachable")
                 };
-                
+            
                 FinalizeTerm(term);
                 _current.Letter = null;
                 _current.Op = null;
@@ -440,7 +598,7 @@ public sealed class WordQueryParser
                 break;
         }
     }
-    
+
     private void HandlePatternCharacter(int i, char ch)
     {
         if (ch == '~')
@@ -474,7 +632,7 @@ public sealed class WordQueryParser
     {
         if (_current.Negated)
             term = term.Invert();
-        
+    
         _current.Negated = false;
         _current.Conjunction = _current.Conjunction == null ? term : _current.Conjunction.And(term);
         _current.TermAllowed = false;

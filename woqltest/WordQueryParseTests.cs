@@ -1,5 +1,6 @@
+using woql.query;
+
 namespace woqltest;
-using woql;
 
 [TestFixture]
 public class WordQueryParseTests

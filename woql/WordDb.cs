@@ -307,7 +307,7 @@ public sealed class WordCounts
         BuildChain(sortedWords);
     }
 
-    private static void CountLetters(string word, int[] counts)
+    public static void CountLetters(string word, int[] counts)
     {
         Array.Fill(counts, 0);
         foreach (var ch in word)
