@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace woql;
 
 public static class Extensions
@@ -38,5 +40,12 @@ public static class Extensions
     {
         for (var i = list.Count - 1; i >= 0; i--)
             yield return list[i];
+    }
+
+    public static long LapMilliseconds(this Stopwatch stopwatch)
+    {
+        var ms = stopwatch.ElapsedMilliseconds;
+        stopwatch.Restart();
+        return ms;
     }
 }
