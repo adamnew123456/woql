@@ -8,7 +8,7 @@ public class WordListTests
     {
         using (var stream = new MemoryStream(encoded))
         {
-            var outWords = WordDb.DecodeWordList(stream, out var wordLength);
+            var outWords = WordDb.DecodeWordList(stream, out var wordLength, out var _);
             Assert.That(words[0].Length, Is.EqualTo(wordLength));
             Assert.That(words, Is.EqualTo(outWords));
         }
@@ -43,6 +43,7 @@ public class WordListTests
             bits.WriteBits(4, 5);
             bits.WriteBits(5, 5);
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(0, 16);
         });
 
         var words = new List<string> { "bcdef" };
@@ -72,6 +73,7 @@ public class WordListTests
             bits.WriteBits(9, 5);
             bits.WriteBits(10, 5);
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(0, 16);
         });
 
         var words = new List<string> { "bcdef", "ghijk" };
@@ -96,6 +98,7 @@ public class WordListTests
             bits.WriteBits(3, 5);
             bits.WriteBits(4, 5);
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(0, 16);
         });
 
         var words = new List<string> { "abcde" };
@@ -119,6 +122,7 @@ public class WordListTests
             bits.WriteBits(3, 5);
             bits.WriteBits(4, 5);
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(0, 16);
         });
 
         var words = new List<string> { "aacde" };
@@ -148,6 +152,7 @@ public class WordListTests
             bits.WriteBits(6, 5);
             bits.WriteBits(29, 5); // Shares five with "aabeg"
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(1, 16);
         });
 
         var words = new List<string> { "aabcd", "aabef", "aabeg", "aabeg" };
@@ -178,6 +183,7 @@ public class WordListTests
             bits.WriteBits(28, 5); // Shares four with "efghi"
             bits.WriteBits(9, 5);
             bits.WriteBits(31, 5); // EOF
+            bits.WriteBits(1, 16);
         });
 
         var words = new List<string> { "aabcd", "efghi", "efghj" };

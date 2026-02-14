@@ -1,18 +1,12 @@
 using System.Collections;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using woql.guess;
 
 namespace woql;
 
 public sealed class WordDb
 {
-    // DATABASE LAYOUT
-    //
-    // A word database is composed of several parts:
-    //
-    // - The words themselves.
-    // - Chains of links that allow traversing words according to "letter A in position B"
-    //
     // WORD LIST
     //
     // We expect that the word list will be small enough to fit into memory. The only concern
@@ -47,6 +41,13 @@ public sealed class WordDb
     // Using variable-length prefixes lets us take advantage of longer shared prefixes like 'sto' and
     // 'cha' while still giving us savings even with less common prefixes like 'sn' and 'si'. The total
     // size for this scheme is 9249 bytes after padding the final byte.
+    //
+    // OPTIMAL WORD
+    // After the end of the word list, we also write out the index of the optimal initial guess for that
+    // word database. This solves a significant amount of time when solving, since the optimal guess does
+    // not change but it requires the most work to compute.
+    //
+    // The initial word is written as a 16-bit integer.
 
     /// The number of bits a single letter requires in our encoding. Letters are lowercase ASCII
     /// letters of which there are 26.
@@ -68,16 +69,22 @@ public sealed class WordDb
 
     /// Compresses the sorted list of words and writes the result onto the output stream. Returns
     /// the number of words written.
-    public static void EncodeWordList(IEnumerable<string> sortedWords, int wordLength, Stream output)
+    public static void EncodeWordList(List<string> sortedWords, int wordLength, Stream output)
     {
+        var (bestInitialGuess, _) = WordGuess.FindLowestEntropyGuess(sortedWords, sortedWords);
+        
         using (var bitStream = new OutputBitStream(output))
         {
             bitStream.WriteBits((ulong)wordLength, LETTER_BITS);
 
+            var bestGuessIndex = -1;
             var lastWord = new string('a', wordLength);
-            foreach (var word in sortedWords)
+            foreach (var (word, wordPosition) in sortedWords.Select((w, i) => (word: w, index: i)))
             {
                 Debug.Assert(word.Length == wordLength);
+                if (bestGuessIndex == -1 && bestInitialGuess == word)
+                    bestGuessIndex = wordPosition;
+                
                 var wordLower = word.ToLowerInvariant();
                 var commonPrefix = wordLower.Zip(lastWord).TakeWhile(pair => pair.First == pair.Second).Count();
                 if (commonPrefix < MIN_PREFIX_LEN)
@@ -103,13 +110,14 @@ public sealed class WordDb
             }
 
             bitStream.WriteBits(EOF_LETTER, LETTER_BITS);
+            bitStream.WriteBits((ulong)bestGuessIndex, 16);
         }
     }
 
-    /// Decompresses the sorted list of words from the input stream. Returns an enumerable giving
-    /// the list of words, and writes the word length to the provided output before yielding the
-    /// first value.
-    public static List<string> DecodeWordList(Stream input, out int wordLength)
+    /// Decompresses the sorted list of words from the input stream. Returns a list giving
+    /// the list of words, along with the lengths of words in the stream and the best initial
+    /// guess word.
+    public static List<string> DecodeWordList(Stream input, out int wordLength, out string bestGuess)
     {
         var bitStream = new InputBitStream(input);
         var result = new List<string>();
@@ -149,6 +157,8 @@ public sealed class WordDb
             result.Add(new string(word));
         }
 
+        var bestGuessIndex = (int) bitStream.ReadBits(16, out _);
+        bestGuess = result[bestGuessIndex];
         return result;
     }
 }

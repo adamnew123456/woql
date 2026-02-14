@@ -209,3 +209,113 @@ public static class WordGuess
         }
     }
 }
+
+public class WordSolver
+{
+    private List<string> _allWords;
+    private WordChain _chain;
+    private WordCounts _counts;
+    private int _wordCount;
+
+    private class SolveState
+    {
+        public List<string> RemainingWords { get; set; }
+        public WordQuery? PreviousQuery { get; set; }
+        
+        public bool IsSolved => RemainingWords.Count == 0;
+    }
+
+    private List<SolveState> _solveStates;
+    private string? _bestGuess;
+    
+    public WordSolver(List<string> words, int wordLength, int wordCount)
+    {
+        _allWords = words;
+        _chain = new WordChain(_allWords, wordLength);
+        _counts = new WordCounts(_allWords, wordLength);
+        _wordCount = wordCount;
+        Reset();
+    }
+
+    public void Reset()
+    {
+        _solveStates = new List<SolveState>(_wordCount);
+        for (var i = 0; i < _wordCount; i++)
+        {
+            _solveStates.Add(new SolveState
+            {
+                PreviousQuery = null,
+                RemainingWords = _allWords
+            });
+        }
+        _bestGuess = null;
+    }
+
+    public string ForceGuess(string guess)
+    {
+        Debug.Assert(!IsSolved);
+        Debug.Assert(_bestGuess == null);
+        _bestGuess = guess;
+        return _bestGuess;
+    }
+
+    public string CalculateBestGuess()
+    {
+        Debug.Assert(!IsSolved);
+        if (_bestGuess != null) return _bestGuess;
+        
+        var firstPhase = _solveStates[0].PreviousQuery == null;
+        if (firstPhase)
+            _bestGuess = _allWords.MinBy(word => WordGuess.FindGuessEntropy(_allWords, word));
+        else
+            _bestGuess = _allWords.MinBy(word =>
+                // Ignore all solved states when calculating entropy, the result isn't useful
+                // because it doesn't help us decide the next word
+                _solveStates.Where(state => state.RemainingWords.Count > 1)
+                    .Sum(state => WordGuess.FindGuessEntropy(state.RemainingWords, word)));
+
+        return _bestGuess;
+    }
+
+    public int GuessResultsRequired() =>
+        _solveStates.Count(state => !state.IsSolved);
+
+    public void ProcessGuessResults(List<List<GuessResult>> results)
+    {
+        Debug.Assert(_bestGuess != null);
+        Debug.Assert(results.Count == GuessResultsRequired());
+
+        var unsolvedStates = _solveStates.Where(state => !state.IsSolved);
+        foreach (var (state, result) in unsolvedStates.Zip(results))
+        {
+            var stepQuery = WordGuess.Compile(result, _bestGuess);
+            if (result.All(result => result == GuessResult.Exact))
+            {
+                // Avoid corrupting the original full word list (which we *reference* during Reset,
+                // not copy) if the actual word is our initial guess
+                state.RemainingWords = new List<string>();
+                continue;
+            }
+            
+            var completeQuery = state.PreviousQuery == null ? stepQuery : state.PreviousQuery.And(stepQuery);
+            completeQuery.Optimize();
+            state.PreviousQuery = completeQuery;
+            state.RemainingWords = completeQuery.Evaluate(_chain, _counts)
+                .Select(index => _allWords[index])
+                .ToList();
+
+            if (state.RemainingWords.Count == 0)
+                throw new InvalidOperationException($"Invalid guess result {string.Join(",", result)}, no words remaining after application");
+        }
+
+        _bestGuess = null;
+    }
+
+    public bool IsSolved => _solveStates.All(state => state.RemainingWords.Count <= 1);
+
+    public IEnumerable<string> Solutions()
+    {
+        Debug.Assert(IsSolved);
+        return _solveStates.Select(state => state.RemainingWords[0]);
+    }
+}
