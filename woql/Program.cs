@@ -10,6 +10,7 @@ public sealed class Program
 Subcommands:
     query DB [QUERY]
     solve DB [WORD-COUNT]
+    simulate DB WORD...
     solve-stats DB
     entropy DB GUESS
     write-words DB WORD-FILE WORD-LENGTH
@@ -148,6 +149,50 @@ Subcommands:
             Console.WriteLine($"- {solution}");
     }
     
+    static void DoSimulate(string dbPath, List<string> words)
+    {
+        using var dbFile = File.OpenRead(dbPath);
+        var allWords = WordDb.DecodeWordList(dbFile, out var wordLength, out var initialGuess).ToList();
+        var solver = new WordSolver(allWords, wordLength, words.Count);
+        var firstGuess = true;
+
+        while (!solver.IsSolved)
+        {
+            Console.WriteLine("Determining next best guess...");
+            var bestGuess = firstGuess ? solver.ForceGuess(initialGuess) : solver.CalculateBestGuess();
+            firstGuess = false;
+            
+            Console.WriteLine($"Next guess: {bestGuess}");
+            
+            var results = words
+                .Select(w => WordGuess.EvaluateGuess(w, bestGuess).ToList())
+                .ToList();
+            
+            foreach (var result in results)
+                Console.WriteLine($"  - {WordGuess.DisplayGuessResult(result)}");
+                
+            solver.ProcessGuessResults(results);
+
+            var offset = 0;
+            for (var i = 0; i < results.Count; i++)
+            {
+                // Prune any word that we haven't guessed completely. The solver won't accept
+                // results on solved words later. This mimics the "ignore previously solved"
+                // instruction we give to interactive players.
+                if (results[i].Any(r => r != GuessResult.Exact)) continue;
+                
+                Console.WriteLine($"Solution! {bestGuess}");
+                words.RemoveAt(i + offset);
+                offset--;
+            }
+        }
+
+        foreach (var solution in solver.Solutions())
+        {
+            Console.WriteLine($"- {solution}");
+        }
+    }
+    
     static void DoSolveStats(string dbPath)
     {
         using var dbFile = File.OpenRead(dbPath);
@@ -208,6 +253,12 @@ Subcommands:
                 }
                 else
                     Die("Usage: woql solve DB [WORD-COUNT]");
+                break;
+            case "simulate":
+                if (args.Length >= 3)
+                    DoSimulate(args[1], args.Skip(2).ToList());
+                else
+                    Die("Usage: woql simulate DB WORD...");
                 break;
             case "solve-stats":
                 if (args.Length == 2)

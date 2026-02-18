@@ -55,6 +55,13 @@ public class WordGuessTests
     }
     
     [Test]
+    public void EvaluateExactOverPresent()
+    {
+        var expected = WordGuess.ParseGuessResult("aygaa");
+        Assert.That(WordGuess.EvaluateGuess("brain", "aback"), Is.EqualTo(expected));
+    }
+    
+    [Test]
     public void PackGuessResult()
     {
         var result = WordGuess.ParseGuessResult("gyagy");

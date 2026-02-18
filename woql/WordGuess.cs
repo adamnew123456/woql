@@ -32,6 +32,15 @@ public static class WordGuess
             _ => throw new ArgumentException($"Invalid guess character '{ch}', must be one of: gya", nameof(result))
         }).ToList();
 
+    public static string DisplayGuessResult(IEnumerable<GuessResult> result) =>
+        string.Join("", result.Select(r => r switch
+        {
+            GuessResult.Exact => 'g',
+            GuessResult.Present => 'y',
+            GuessResult.NotPresent => 'a',
+            _ => throw new ArgumentException($"Invalid guess result: {r}")
+        }));
+    
     /// Evaluates a guess against the provided word. Returns an enumerable of guess results that
     /// corresponds to the letters of the guess word.
     public static IEnumerable<GuessResult> EvaluateGuess(string word, string guess)
@@ -40,6 +49,15 @@ public static class WordGuess
         
         var wordLetterCounts = new int[WordChain.LETTERS];
         WordCounts.CountLetters(word, wordLetterCounts);
+        
+        // See if we have any exact matches and if so remove them from the letter pool beforehand.
+        // For example, if we guess ABACK for the word BRAIN, we should get aygaa because the first
+        // A in ABACK is "consumed" by the third one which is exactly right.
+        foreach (var (wordLetter, guessLetter) in word.Zip(guess))
+        {
+            if (wordLetter == guessLetter)
+                wordLetterCounts[guessLetter - 'a']--;
+        }
 
         foreach (var (wordLetter, guessLetter) in word.Zip(guess))
         {
@@ -293,7 +311,7 @@ public class WordSolver
             {
                 // Avoid corrupting the original full word list (which we *reference* during Reset,
                 // not copy) if the actual word is our initial guess
-                state.RemainingWords = new List<string>();
+                state.RemainingWords = [_bestGuess]; 
                 continue;
             }
             
@@ -305,7 +323,7 @@ public class WordSolver
                 .ToList();
 
             if (state.RemainingWords.Count == 0)
-                throw new InvalidOperationException($"Invalid guess result {string.Join(",", result)}, no words remaining after application");
+                throw new InvalidOperationException($"Invalid guess result {WordGuess.DisplayGuessResult(result)}, no words remaining after application");
         }
 
         _bestGuess = null;
