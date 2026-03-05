@@ -10,7 +10,7 @@ public sealed class Program
 Subcommands:
     query DB [QUERY]
     solve DB [WORD-COUNT]
-    simulate DB WORD...
+    simulate DB WORD... [+GUESS...]
     solve-stats DB
     entropy DB GUESS
     write-words DB WORD-FILE WORD-LENGTH
@@ -151,20 +151,41 @@ Subcommands:
     
     static void DoSimulate(string dbPath, List<string> words)
     {
+        var solutions = new List<string>();
+        var forcedGuesses = new List<string>();
+        foreach (var word in words)
+        {
+            if (word.StartsWith('+'))
+                forcedGuesses.Add(word.Substring(1));
+            else
+                solutions.Add(word);
+        }
+
+        if (solutions.Count == 0)
+        {
+            Console.WriteLine("'simulate' requires at least one solution word");
+            return;
+        }
+        
         using var dbFile = File.OpenRead(dbPath);
         var allWords = WordDb.DecodeWordList(dbFile, out var wordLength, out var initialGuess).ToList();
-        var solver = new WordSolver(allWords, wordLength, words.Count);
-        var firstGuess = true;
+        var solver = new WordSolver(allWords, wordLength, solutions.Count);
 
+        if (forcedGuesses.Count == 0)
+            forcedGuesses.Add(initialGuess);
+
+        var currentGuess = 0;
         while (!solver.IsSolved)
         {
             Console.WriteLine("Determining next best guess...");
-            var bestGuess = firstGuess ? solver.ForceGuess(initialGuess) : solver.CalculateBestGuess();
-            firstGuess = false;
+            var bestGuess = currentGuess < forcedGuesses.Count 
+                ? solver.ForceGuess(forcedGuesses[currentGuess]) 
+                : solver.CalculateBestGuess();
+            currentGuess++;
             
             Console.WriteLine($"Next guess: {bestGuess}");
             
-            var results = words
+            var results = solutions
                 .Select(w => WordGuess.EvaluateGuess(w, bestGuess).ToList())
                 .ToList();
             
@@ -258,7 +279,7 @@ Subcommands:
                 if (args.Length >= 3)
                     DoSimulate(args[1], args.Skip(2).ToList());
                 else
-                    Die("Usage: woql simulate DB WORD...");
+                    Die("Usage: woql simulate DB WORD... [+GUESS...]");
                 break;
             case "solve-stats":
                 if (args.Length == 2)
